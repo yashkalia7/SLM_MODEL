@@ -1,0 +1,120 @@
+# Reusable ML project configuration.
+# Add a new project (e.g. clauseguard, scamshield) by adding a block under
+# `projects:` and, if the task is new, a task module in tasks/ (see tasks/__init__.py).
+# Secrets are NEVER stored here: they are read from environment variables / .env.
+
+defaults:
+  env_files: [".env", "../.env"]          # searched relative to this file
+  min_python: "3.10"
+  min_free_disk_gb: 8
+  credentials:                             # env var names (first one found wins)
+    hf_token: [HF_TOKEN, HUGGING_FACE_HUB_TOKEN, hf_token]
+    kaggle_token: [KAGGLE_API_TOKEN, KAGGLE_TOKEN]
+    kaggle_username: [KAGGLE_USERNAME, kaggle_username]   # plain name or profile URL
+  kaggle:
+    accelerator: NvidiaTeslaT4            # "GPU T4 x2" (P100 is retired on Kaggle)
+    enable_internet: true                 # needs a phone-verified account
+    is_private: true
+    poll_interval_sec: 60
+    max_wait_hours: 12.5                  # Kaggle sessions are capped at 12h
+    pip_packages:                         # pinned; torch comes from the Kaggle image
+      - transformers==4.57.1
+      - peft==0.17.1
+      - accelerate==1.10.1
+      - datasets==4.4.1
+      - huggingface_hub==0.36.0
+      - safetensors==0.6.2
+  publish:
+    private: false
+
+projects:
+  finquery:
+    display_name: "FinQuery — Financial Reasoning Model"
+    short_description: "A compact financial reasoning model fine-tuned on the IBM FinQA dataset."
+    task: finqa_program
+
+    dataset:
+      name: "FinQA"
+      hub_id: ibm/FinQA                     # Hub card: CC-BY-4.0 (loader script only)
+      source_repo: https://github.com/czyssrs/FinQA   # MIT licence
+      source_commit: 0f16e2867befa6840783e58be38c9efb9229d742
+      license: "CC-BY-4.0 (Hugging Face card) / MIT (original GitHub release)"
+      splits: {train: train, validation: dev, test: test}
+      files:
+        train:
+          url: https://raw.githubusercontent.com/czyssrs/FinQA/0f16e2867befa6840783e58be38c9efb9229d742/dataset/train.json
+          sha256: 49f237eb9779b569473b26b08048867d04635a7cc39ad6a7a5664c55bb428db6
+        validation:
+          url: https://raw.githubusercontent.com/czyssrs/FinQA/0f16e2867befa6840783e58be38c9efb9229d742/dataset/dev.json
+          sha256: a847fb7e0d61a3125a1e2909852df6b89f1ee64d2c5ff1bf689e332214deee51
+        test:
+          url: https://raw.githubusercontent.com/czyssrs/FinQA/0f16e2867befa6840783e58be38c9efb9229d742/dataset/test.json
+          sha256: 831dbfb2e785dbc227f895ce3f24046433467aec67b09db2bd6ac7692a8a30dc
+
+    prompt:
+      max_prompt_tokens: 1900               # covers ~99% of FinQA contexts untruncated
+      max_target_tokens: 128
+
+    base_model:
+      id: Qwen/Qwen2.5-1.5B-Instruct
+      revision: main
+      license: apache-2.0
+      params: "1.54B"
+
+    training:
+      method: lora
+      lora: {r: 16, alpha: 32, dropout: 0.05,
+             target_modules: [q_proj, k_proj, v_proj, o_proj, gate_proj, up_proj, down_proj]}
+      epochs: 2
+      learning_rate: 2.0e-4
+      lr_scheduler: cosine
+      warmup_ratio: 0.03
+      weight_decay: 0.0
+      per_device_batch_size: 1
+      global_batch_size: 16                 # grad accumulation derived from #GPUs
+      max_seq_len: 2304                     # 1900 prompt + ~220 system/template + 128 target
+      eval_and_save_every_steps: 100
+      save_total_limit: 3
+      max_train_minutes: 420                # stop + save before Kaggle's 12h limit
+      gradient_checkpointing: true
+      seed: 42
+
+    evaluation:
+      splits: [validation, test]
+      compare_base_model: true
+      base_few_shot: 2                      # demos taken from TRAIN only
+      batch_size: 8
+      max_new_tokens: 128
+      dtype: auto                           # fp16 on T4, bf16 on Ampere+, fp32 on CPU
+      num_report_examples: 25
+
+    export:
+      merge_adapter: true
+      gguf: true
+      llama_cpp_tag: b12138
+      gguf_outtype: q8_0
+
+    smoke:                                  # `--smoke`: tiny end-to-end run to validate the pipeline
+      train_limit: 64
+      eval_limit: 24
+      max_steps: 8
+      eval_and_save_every_steps: 4
+      max_train_minutes: 20
+
+    publish:
+      model_repo: finquery
+      gguf_repo: finquery-GGUF
+      space_repo: finquery-demo
+      license: apache-2.0
+      tags: [finance, financial-qa, numerical-reasoning, finqa, lora, qwen2.5]
+
+    demo:
+      title: "FinQuery — Financial Reasoning Model"
+      description: "A compact financial reasoning model fine-tuned on the IBM FinQA dataset."
+      disclaimer: "For educational and research purposes only. Not financial advice."
+      gradio_version: "5.49.1"
+      python_version: "3.11"
+      hardware: cpu-basic
+
+    portfolio:
+      tags: [LLM fine-tuning, LoRA, Financial NLP, Numerical reasoning, Kaggle, Hugging Face]
